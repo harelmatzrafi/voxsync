@@ -1,0 +1,38 @@
+# Builds VoxSync for Mac on GitHub's Mac machines: a universal (Apple Silicon + Intel) VST3 with ARA,
+# and a .pkg installer that puts it in /Library/Audio/Plug-Ins/VST3.
+# Actions > Build VoxSync for Mac > Run workflow, then download "VoxSync-mac" from the run.
+name: Build VoxSync for Mac
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['voxsync-v*']
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ARA SDK 2.2.0
+        run: |
+          git clone --depth 1 --branch releases/2.2.0 https://github.com/Celemony/ARA_SDK.git "$RUNNER_TEMP/ARA_SDK"
+          cd "$RUNNER_TEMP/ARA_SDK" && git submodule update --init --depth 1 ARA_API ARA_Library
+
+      - name: Configure (universal)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DALIGN_BUILD_TOOLS=OFF -DALIGN_BUILD_TESTS=OFF \
+            "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+            "-DARA_SDK_PATH=$RUNNER_TEMP/ARA_SDK"
+
+      - name: Build the VST3
+        run: cmake --build build --config Release --parallel --target Sillage_VST3
+
+      - name: Check it (universal, ARA inside) and make the installer
+        run: bash installer/mac/make-pkg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxSync-mac
+          path: dist/VoxSync-*-mac.pkg
+          if-no-files-found: error

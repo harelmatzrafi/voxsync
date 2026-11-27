@@ -1,14 +1,23 @@
 # Sillage (nom provisoire) : plugin CLAP effet, cale une doublure sur un guide reçu par l'entrée latérale.
+set(ARA_SDK_PATH "D:/dev/ARA_SDK" CACHE PATH "ARA SDK 2.2.0")
 set(SILLAGE_CLAP_ID "com.tournedosrossini.sillage" CACHE STRING "Identifiant CLAP de Sillage")
 
+# ARA : VoxSync lit les clips directement dans la timeline (Live, Cubase...), sans capture.
+juce_set_ara_sdk_path("${ARA_SDK_PATH}")
+
 juce_add_plugin(Sillage
-  COMPANY_NAME                "Le Tournedos Rossini"
-  PRODUCT_NAME                "Sillage"
+  COMPANY_NAME                "Harel Matzrafi"
+  BUNDLE_ID                   com.harelmatzrafi.voxsync
+  IS_ARA_EFFECT               TRUE
+  PRODUCT_NAME                "VoxSync"
+  VERSION                     1.0.0
   PLUGIN_MANUFACTURER_CODE    Trss
   PLUGIN_CODE                 Sill
   IS_SYNTH                    FALSE
   NEEDS_MIDI_INPUT            FALSE
-  FORMATS                     Standalone)   # Standalone = banc d'essai local ; le .clap vient de clap-juce-extensions
+  VST3_CATEGORIES             Fx
+  COPY_PLUGIN_AFTER_BUILD     FALSE
+  FORMATS                     VST3 Standalone)   # VST3 ajouté pour Live/Cubase. Standalone = banc d'essai local ; le .clap vient de clap-juce-extensions
 
 clap_juce_extensions_plugin(
   TARGET        Sillage
@@ -19,6 +28,8 @@ target_sources(Sillage PRIVATE
   src/SillageProcessor.cpp
   src/SillageEditor.cpp
   src/SillageLook.cpp
+  src/VoxSyncARA.cpp
+  src/VoxSyncAraPanel.cpp
   src/nova/Theme.cpp)
 target_include_directories(Sillage PRIVATE src src/nova)
 

@@ -85,7 +85,7 @@ Chans renderRubberBand (const Chans& dub, const WarpMap& m, double sr, bool fine
 }
 
 // Signalsmith Stretch : cadence variable en donnant à chaque bloc de sortie la quantité d'entrée voulue.
-Chans renderSignalsmith (const Chans& dub, const WarpMap& m, double sr)
+Chans renderSignalsmith (const Chans& dub, const WarpMap& m, double sr, const std::vector<float>* transpose = nullptr, double transposeHop = 0.01)
 {
     const int nch = (int) dub.size();
     signalsmith::stretch::SignalsmithStretch<float> st (12345); // graine fixe : deux rendus identiques donnent les mêmes échantillons
@@ -122,6 +122,13 @@ Chans renderSignalsmith (const Chans& dub, const WarpMap& m, double sr)
             co[(size_t) c] = stream[(size_t) c].data() + v;
         }
         given += nIn;
+        if (transpose != nullptr && ! transpose->empty())
+        {
+            // pitch matching: semitones wanted for the output being produced now (output time = stream position - latency)
+            const double u = std::max (0.0, (double) v - (double) outL + (double) delay) / sr;
+            const auto k = std::min (transpose->size() - 1, (size_t) (u / transposeHop));
+            st.setTransposeSemitones ((*transpose)[k]);
+        }
         st.process (ci, (int) nIn, co, (int) nOut);
     }
     Chans out ((size_t) nch, std::vector<float> (m.outputLength));
@@ -146,7 +153,7 @@ const char* engineName (Engine e)
     return e == Engine::Signalsmith ? "Signalsmith" : e == Engine::RubberBandR2 ? "RubberBand-R2" : "RubberBand-R3";
 }
 
-RenderResult render (const Chans& dub, const WarpMap& map, double sr, Engine engine)
+RenderResult render (const Chans& dub, const WarpMap& map, double sr, Engine engine, const std::vector<float>* transpose, double transposeHop)
 {
     RenderResult r;
     r.engineUsed = engine;
@@ -159,7 +166,12 @@ RenderResult render (const Chans& dub, const WarpMap& map, double sr, Engine eng
     auto run = [&] (Engine e) -> Chans {
         try
         {
-            return e == Engine::Signalsmith ? renderSignalsmith (dub, map, sr) : renderRubberBand (dub, map, sr, e == Engine::RubberBandR3);
+            if (e == Engine::Signalsmith) return renderSignalsmith (dub, map, sr, transpose, transposeHop);
+            auto rb = renderRubberBand (dub, map, sr, e == Engine::RubberBandR3);
+            if (transpose == nullptr || transpose->empty() || rb.empty()) return rb;
+            // Rubber Band did the timing; a second, pitch-only pass (identity timing) does the pitch matching.
+            const double secs = (double) n / sr;
+            return renderSignalsmith (rb, makeLinearWarpMap ({ { 0.0, 0.0 }, { secs, secs } }, sr), sr, transpose, transposeHop);
         }
         catch (const std::exception&) { return {}; }
     };

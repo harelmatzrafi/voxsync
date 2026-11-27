@@ -20,6 +20,8 @@ struct RenderResult
 };
 
 // `dub` : une voie par vecteur (toutes de même longueur). La même courbe est appliquée à toutes les voies (image stéréo conservée).
-RenderResult render (const std::vector<std::vector<float>>& dub, const WarpMap& map, double sampleRate, Engine engine = Engine::Signalsmith);
+// `transpose` (optional): pitch shift in semitones for each `transposeHop` seconds of OUTPUT time (pitch matching).
+RenderResult render (const std::vector<std::vector<float>>& dub, const WarpMap& map, double sampleRate, Engine engine = Engine::Signalsmith,
+                     const std::vector<float>* transpose = nullptr, double transposeHop = 0.01);
 const char* engineName (Engine e);
 } // namespace align

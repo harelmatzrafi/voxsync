@@ -12,8 +12,17 @@ Analysis analysePair (const float* g, size_t nG, const float* d, size_t nD, doub
     Analysis out;
     out.sampleRate = sr;
     out.length = nG;
-    out.path = alignSignals (g, nG, d, nD, sr, a, an);
+    const Features gf = analyse (g, nG, sr, an), df = analyse (d, nD, sr, an);
+    out.path = alignPath (gf, df, a);
+    for (auto& v : out.path) v *= gf.hopSeconds;
+    out.hopSeconds = gf.hopSeconds;
     out.consonants = findConsonants (d, nD, sr);
+    out.guideSustains = findSustains (gf);
+    out.dubSustains = findSustains (df);
+    out.path = snapNoteEnds (out.path, gf, df);
+    out.guidePitch = trackPitch (g, nG, sr);
+    out.dubPitch = trackPitch (d, nD, sr);
+    out.breaths = findBreaths (out.dubPitch, df);
     return out;
 }
 
@@ -37,14 +46,36 @@ namespace
 {
 std::vector<double> strengthPath (const Analysis& a, const RenderSettings& r)
 {
-    return r.strengthCurve.empty() ? applyStrength (a.path, a.hopSeconds, r.strength) : applyStrength (a.path, a.hopSeconds, r.strengthCurve);
+    const auto& base = r.sustain > 0.0 && ! a.guideSustains.empty() ? smoothSustains (a.path, a.hopSeconds, a.guideSustains, a.dubSustains, r.sustain) : a.path;
+    auto p = r.strengthCurve.empty() ? applyStrength (base, a.hopSeconds, r.strength) : applyStrength (base, a.hopSeconds, r.strengthCurve);
+    return r.lockEdges ? lockEdges (p, a.hopSeconds) : p;
+}
+
+// Consonants and breaths, sorted and merged: both are played at their own speed.
+std::vector<Segment> protectedSegments (const Analysis& a)
+{
+    std::vector<Segment> all = a.consonants;
+    all.insert (all.end(), a.breaths.begin(), a.breaths.end());
+    std::sort (all.begin(), all.end(), [] (const Segment& x, const Segment& y) { return x.start < y.start; });
+    std::vector<Segment> out;
+    for (const auto& s : all)
+    {
+        if (! out.empty() && s.start <= out.back().end) out.back().end = std::max (out.back().end, s.end);
+        else out.push_back (s);
+    }
+    return out;
 }
 } // namespace
 
 RenderResult renderAnalysis (const std::vector<std::vector<float>>& dub, const Analysis& a, const RenderSettings& r)
 {
     const auto path = strengthPath (a, r);
-    const auto map = makeWarpMap (path, a.hopSeconds, a.sampleRate, a.length, a.consonants, r.protect);
+    const auto map = makeWarpMap (path, a.hopSeconds, a.sampleRate, a.length, protectedSegments (a), r.protect);
+    if (r.pitchMatch > 0.0 && ! a.guidePitch.hz.empty() && ! a.dubPitch.hz.empty())
+    {
+        const auto curve = pitchMatchCurve (a.guidePitch, a.dubPitch, path, a.hopSeconds, r.pitchMatch);
+        return render (dub, map, a.sampleRate, r.engine, &curve, a.guidePitch.hop);
+    }
     return render (dub, map, a.sampleRate, r.engine);
 }
 

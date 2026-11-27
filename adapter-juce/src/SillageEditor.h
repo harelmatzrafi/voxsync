@@ -2,6 +2,7 @@
 #pragma once
 #include "SillageProcessor.h"
 #include "SillageLook.h"
+#include "VoxSyncAraPanel.h"
 
 class SillageEditor;
 
@@ -34,7 +35,7 @@ private:
     double seconds_ = 0;
 };
 
-class SillageEditor : public juce::AudioProcessorEditor, private juce::Timer
+class SillageEditor : public juce::AudioProcessorEditor, public juce::AudioProcessorEditorARAExtension, private juce::Timer
 {
 public:
     explicit SillageEditor (SillageProcessor&);
@@ -46,13 +47,15 @@ private:
     void timerCallback() override;
     SillageProcessor& proc_;
     SillageLook look_;
-    juce::TextButton capture_ { "Capturer" }, finish_ { "Terminer" }, clear_ { "Tout effacer" }, export_ { "Exporter le double recalé (WAV)..."_fr }, clearCurve_ { "Effacer la courbe de force" }, suggest_ { "Suggérer la force"_fr };
-    juce::ToggleButton aligned_ { "Recalé"_fr };
+    juce::TextButton capture_ { "Capture" }, finish_ { "Finish" }, clear_ { "Clear all" }, export_ { "Export aligned double (WAV)..."_fr }, clearCurve_ { "Clear strength curve" }, suggest_ { "Suggest strength"_fr };
+    juce::ToggleButton aligned_ { "Aligned"_fr };
     juce::ComboBox engine_, maxShift_, capLen_, suggestSens_, analysis_;
     juce::TextEditor voiceName_;
     juce::Slider strength_, protect_, tightness_;
     juce::Label analysisL_, voiceL_, suggestL_, engineL_, maxShiftL_, capLenL_, strengthL_, protectL_, tightnessL_, status_;
     SillageLanes lanes_;
+    std::unique_ptr<VoxAraPanel> ara_; // shown instead of the capture controls when the host runs VoxSync through ARA
+    void enterAraModeIfBound();
     std::unique_ptr<juce::FileChooser> chooser_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engineA_, maxShiftA_, capLenA_, suggestA_, analysisA_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strengthA_, protectA_, tightnessA_;

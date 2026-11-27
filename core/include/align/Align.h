@@ -94,6 +94,22 @@ struct ConsonantSettings
 };
 std::vector<Segment> findConsonants (const float* x, size_t n, double sampleRate, const ConsonantSettings& s = {});
 
+// Sustained vowels ("oooo"): stretches where the voice holds a steady sound. Aligning them frame by frame makes the body wobble (the warp
+// follows tiny spectral differences). `findSustains` finds them from the features; `smoothSustains` keeps the path as found at the start and
+// end of each held vowel (the `edgeSeconds` there) and replaces the body with one constant stretch, so the vowel sounds untouched.
+struct SustainSettings
+{
+    double minSeconds = 0.14;    // shorter steady stretches are left alone
+    double edgeSeconds = 0.045;  // aligned as found at each end of the vowel
+    double fluxFactor = 1.6;     // steady = spectral change under this multiple of the take's median change
+    double minLevelDb = -38.0;   // quieter frames (relative to the take's maximum) are never "sustained"
+    double bridgeSeconds = 0.025;
+};
+std::vector<Segment> findSustains (const Features& f, const SustainSettings& s = {}); // seconds, in the analysed signal
+// `guideSustains` in guide time, `dubSustains` in dub time. A vowel is smoothed only when it is held in BOTH takes. `amount` 0..1 (0 = unchanged).
+std::vector<double> smoothSustains (const std::vector<double>& pathSeconds, double hopSeconds, const std::vector<Segment>& guideSustains,
+                                    const std::vector<Segment>& dubSustains, double amount, double edgeSeconds = 0.045);
+
 // Force du recalage : 0 = le double reste tel quel (aucun décalage), 1 = calé complètement, entre les deux = une part du décalage trouvé.
 // Agit sur le chemin, avant la carte de correspondance. Le décalage est l'écart entre la position trouvée et le temps du guide.
 std::vector<double> applyStrength (const std::vector<double>& pathSeconds, double hopSeconds, double strength);

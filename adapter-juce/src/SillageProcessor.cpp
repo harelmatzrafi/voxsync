@@ -65,7 +65,7 @@ bool decodeFlac (const void* data, std::size_t size, std::vector<std::vector<flo
 juce::AudioProcessor::BusesProperties SillageProcessor::makeBuses()
 {
     return BusesProperties().withInput ("Double", juce::AudioChannelSet::stereo(), true)
-                            .withOutput ("Sortie", juce::AudioChannelSet::stereo(), true)
+                            .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                             .withInput ("Guide", juce::AudioChannelSet::stereo(), true);
 }
 
@@ -73,15 +73,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout SillageProcessor::makeLayout
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout l;
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "engine", 1 }, "Moteur", StringArray { "Signalsmith", "Rubber Band R2", "Rubber Band R3" }, 0));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "strength", 1 }, "Force", NormalisableRange<float> (0.f, 100.f, 1.f), 100.f));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "protect", 1 }, "Consonnes protégées"_fr, NormalisableRange<float> (0.f, 100.f, 1.f), 100.f));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "tightness", 1 }, "Serrage", NormalisableRange<float> (0.f, 100.f, 1.f), 95.f));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "maxshift", 1 }, "Écart maximal"_fr, StringArray { "0,5 s", "1 s", "1,5 s", "2 s", "3 s" }, 2));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "caplen", 1 }, "Durée de capture"_fr, StringArray { "30 s", "1 min", "2 min", "3 min", "5 min" }, 2));
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { "aligned", 1 }, "Recalé"_fr, true));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "analysis", 1 }, "Analyse"_fr, StringArray { "Même hauteur", "Harmonies" }, 0));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "suggest", 1 }, "Sensibilité de la suggestion"_fr, StringArray { "Haute (30 ms)", "Moyenne (60 ms)", "Basse (100 ms)" }, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "engine", 1 }, "Engine", StringArray { "Signalsmith", "Rubber Band R2", "Rubber Band R3" }, 0));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "strength", 1 }, "Strength", NormalisableRange<float> (0.f, 100.f, 1.f), 100.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "protect", 1 }, "Protect consonants"_fr, NormalisableRange<float> (0.f, 100.f, 1.f), 100.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "tightness", 1 }, "Tightness", NormalisableRange<float> (0.f, 100.f, 1.f), 95.f));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "maxshift", 1 }, "Max shift"_fr, StringArray { "0.5 s", "1 s", "1.5 s", "2 s", "3 s" }, 2));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "caplen", 1 }, "Capture length"_fr, StringArray { "30 s", "1 min", "2 min", "3 min", "5 min" }, 2));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "aligned", 1 }, "Aligned"_fr, true));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "analysis", 1 }, "Analysis"_fr, StringArray { "Same pitch", "Harmonies" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "suggest", 1 }, "Suggestion sensitivity"_fr, StringArray { "High (30 ms)", "Medium (60 ms)", "Low (100 ms)" }, 1));
     return l;
 }
 
@@ -110,10 +110,11 @@ bool SillageProcessor::isBusesLayoutSupported (const BusesLayout& l) const
     return true;
 }
 
-void SillageProcessor::prepareToPlay (double sr, int)
+void SillageProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     if (sr != sampleRate_ && phase() != Phase::Idle) sampleRateStale_ = 1; // la capture n'est plus valable à une autre fréquence
     sampleRate_ = sr;
+    prepareToPlayForARA (sr, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
 }
 
 align::AlignSettings SillageProcessor::alignSettings() const
@@ -160,6 +161,14 @@ void SillageProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     } epochGuard (audioEpoch_);
 
     juce::ScopedNoDenormals noDenormals;
+    // ARA (Live, Cubase...): the host gives us the clips themselves; the playback renderer plays them, aligned. No capture, no sidechain.
+    if (isBoundToARA())
+    {
+        auto out = getBusBuffer (buffer, false, 0);
+        processBlockForARA (out, isRealtime(), getPlayHead());
+        for (int c = out.getNumChannels(); c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, buffer.getNumSamples());
+        return;
+    }
     const int n = buffer.getNumSamples();
     // Un hôte peut donner moins de voies que la disposition annoncée : ne jamais lire au-delà.
     if (n <= 0 || buffer.getNumChannels() < getMainBusNumInputChannels() || getMainBusNumInputChannels() <= 0) return;
@@ -347,10 +356,10 @@ juce::String SillageProcessor::suggestedExportName() const
     juce::String prefix = voiceName().trim();
     prefix = prefix.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-éèêàùçôîï").replaceCharacter (' ', '_');
     prefix = prefix.isEmpty() ? juce::String ("double") : prefix;
-    if (! r) return prefix + "-recale.wav";
+    if (! r) return prefix + "-aligned.wav";
     const double s = (double) r->startSong / r->sampleRate;
     const int minutes = (int) (s / 60.0);
-    return prefix + "-recale_a_" + juce::String (minutes) + "min" + juce::String (s - minutes * 60.0, 2) + "s.wav";
+    return prefix + "-aligned_at_" + juce::String (minutes) + "min" + juce::String (s - minutes * 60.0, 2) + "s.wav";
 }
 
 bool SillageProcessor::exportAligned (const juce::File& file, juce::String& error)
@@ -360,27 +369,27 @@ bool SillageProcessor::exportAligned (const juce::File& file, juce::String& erro
         const juce::SpinLock::ScopedLockType lk (resultLock_);
         r = result_;
     }
-    if (! r || r->aligned.empty()) { error = "Rien à exporter : faites d'abord une capture."_fr; return false; }
+    if (! r || r->aligned.empty()) { error = "Nothing to export: do a capture first."_fr; return false; }
     auto target = file.hasFileExtension ("wav") ? file : file.withFileExtension ("wav");
     target.deleteFile();
     auto os = std::make_unique<juce::FileOutputStream> (target);
-    if (! os->openedOk()) { error = "Impossible d'écrire le fichier : "_fr + target.getFullPathName(); return false; }
+    if (! os->openedOk()) { error = "Could not write the file: "_fr + target.getFullPathName(); return false; }
     juce::StringPairArray meta;
-    meta.set (juce::WavAudioFormat::bwavDescription, "Sillage : double recalé sur le guide");
-    meta.set (juce::WavAudioFormat::bwavOriginator, "Sillage");
+    meta.set (juce::WavAudioFormat::bwavDescription, "VoxSync: double aligned to the guide");
+    meta.set (juce::WavAudioFormat::bwavOriginator, "VoxSync");
     meta.set (juce::WavAudioFormat::bwavTimeReference, juce::String ((juce::int64) r->startSong)); // position de la capture dans le morceau, en échantillons
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (os.get(), r->sampleRate, (unsigned) r->aligned.size(), 24, meta, 0));
-    if (! writer) { error = "Le format du fichier n'a pas pu être créé."_fr; return false; }
+    if (! writer) { error = "Could not create the file format."_fr; return false; }
     os.release(); // le flux appartient à l'écrivain
     std::vector<const float*> p;
     for (const auto& c : r->aligned) p.push_back (c.data());
     const bool ok = writer->writeFromFloatArrays (p.data(), (int) p.size(), (int) r->length);
     writer.reset();
-    if (! ok) { error = "L'écriture du fichier a échoué."_fr; return false; }
+    if (! ok) { error = "Writing the file failed."_fr; return false; }
     {
         std::lock_guard<std::mutex> lk (dataMutex_);
-        message_ = "Exporté : "_fr + target.getFileName() + " (commence à "_fr + juce::String ((double) r->startSong / r->sampleRate, 2) + " s dans le morceau)"_fr;
+        message_ = "Exported: "_fr + target.getFileName() + " (starts at "_fr + juce::String ((double) r->startSong / r->sampleRate, 2) + " s into the song)"_fr;
     }
     return true;
 }
@@ -402,7 +411,7 @@ void SillageProcessor::startJob (bool fullAlign)
     const std::size_t n = std::min (cap->written.load(), cap->capacity);
     if (n < (std::size_t) (cap->sampleRate * 0.5))
     {
-        { std::lock_guard<std::mutex> lk (dataMutex_); message_ = "Capture trop courte (moins d'une demi-seconde)."; }
+        { std::lock_guard<std::mutex> lk (dataMutex_); message_ = "Capture too short (under half a second)."; }
         phase_ = (int) Phase::Idle;
         return;
     }
@@ -433,13 +442,13 @@ void SillageProcessor::startJob (bool fullAlign)
             for (std::size_t i = 0; i < n; ++i) rms += (double) cap->guide[i] * cap->guide[i];
             rms = std::sqrt (rms / (double) n);
             if (fullAlign && rms < 1e-5)
-                message = "L'entrée latérale est silencieuse : branchez le guide sur l'entrée latérale de ce plugin."_fr;
+                message = "The sidechain input is silent: route the guide (lead) to this plugin's sidechain input."_fr;
             else
             {
                 if (fullAlign)
                     analysis = std::make_shared<align::Analysis> (align::analysePair (cap->guide.data(), n, dubMono.data(), n, cap->sampleRate, as, an));
                 auto rr = align::renderAnalysis (dub, *analysis, rs);
-                if (rr.fellBack) message = "Le moteur choisi a échoué : Signalsmith a été utilisé."_fr;
+                if (rr.fellBack) message = "The chosen engine failed: Signalsmith was used instead."_fr;
                 result = std::make_shared<SillageResult>();
                 result->sampleRate = cap->sampleRate;
                 result->startSong = cap->startSong;
@@ -457,7 +466,7 @@ void SillageProcessor::startJob (bool fullAlign)
                 disp->consonants = analysis->consonants;
             }
         }
-        catch (const std::exception& e) { message = juce::String ("Erreur de calcul : ") + e.what(); result.reset(); }
+        catch (const std::exception& e) { message = juce::String ("Processing error: ") + e.what(); result.reset(); }
         {
             std::lock_guard<std::mutex> lk (jobMutex_);
             jobResult_ = result;
@@ -535,14 +544,14 @@ juce::String SillageProcessor::statusText() const
         std::lock_guard<std::mutex> lk (dataMutex_);
         msg = message_;
     }
-    if (sampleRateStale_.load() && phase() != Phase::Idle) return "La fréquence d'échantillonnage a changé : refaites une capture."_fr;
+    if (sampleRateStale_.load() && phase() != Phase::Idle) return "The sample rate changed: capture again."_fr;
     switch (phase())
     {
-        case Phase::Idle:       return msg.isNotEmpty() ? msg : "Prêt. « Capturer », puis lancez la lecture sur la phrase à caler."_fr;
-        case Phase::Armed:      return "En attente : lancez la lecture (la capture démarre avec elle)."_fr;
-        case Phase::Capturing:  return "Capture en cours : " + juce::String (capturedSeconds(), 1) + " s";
-        case Phase::Computing:  return "Calcul en cours...";
-        case Phase::Ready:      return msg.isNotEmpty() ? msg : "Recalé. Réglez la force, le moteur, les consonnes : le rendu se refait tout seul."_fr;
+        case Phase::Idle:       return msg.isNotEmpty() ? msg : "Ready. Press Capture, then play the phrase you want to align."_fr;
+        case Phase::Armed:      return "Armed: start playback (capture starts with it)."_fr;
+        case Phase::Capturing:  return "Capturing: " + juce::String (capturedSeconds(), 1) + " s";
+        case Phase::Computing:  return "Processing...";
+        case Phase::Ready:      return msg.isNotEmpty() ? msg : "Aligned. Adjust strength, engine or consonants: it re-renders automatically."_fr;
     }
     return {};
 }
@@ -601,8 +610,8 @@ int SillageProcessor::suggestStrength()
     const int n = (int) curve.size();
     {
         std::lock_guard<std::mutex> lk (dataMutex_);
-        message_ = n > 0 ? "Force proposée : "_fr + juce::String (n) + " points. À ajuster à la souris."_fr
-                         : "Aucun passage ne dépasse le seuil : la force reste constante."_fr;
+        message_ = n > 0 ? "Suggested strength: "_fr + juce::String (n) + " points. Adjust them with the mouse."_fr
+                         : "No passage exceeds the threshold: strength stays constant."_fr;
     }
     setStrengthCurve (std::move (curve));
     return n;

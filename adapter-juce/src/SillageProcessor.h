@@ -49,7 +49,7 @@ struct SillageDisplay
     static constexpr int kPeaks = 2048;
 };
 
-class SillageProcessor : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener,
+class SillageProcessor : public juce::AudioProcessor, public juce::AudioProcessorARAExtension, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener,
                          public clap_juce_extensions::clap_juce_audio_processor_capabilities
 {
 public:
@@ -59,12 +59,12 @@ public:
     ~SillageProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override { releaseResourcesForARA(); }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "Sillage"; }
+    const juce::String getName() const override { return "VoxSync"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }

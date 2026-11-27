@@ -13,7 +13,7 @@ if(MSVC)
 endif()
 
 # Le cœur (core/) n'a aucune dépendance : alignement seul. Les étireurs (Rubber Band, Signalsmith Stretch) sont dans tools/ pour l'essai.
-add_library(align_core STATIC core/src/Align.cpp core/src/Progress.cpp)
+add_library(align_core STATIC core/src/Align.cpp core/src/Sustain.cpp core/src/Voice.cpp core/src/Progress.cpp)
 target_include_directories(align_core PUBLIC core/include)
 set_target_properties(align_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

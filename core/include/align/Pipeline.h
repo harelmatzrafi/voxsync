@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "align/Render.h"
+#include "align/Voice.h"
 
 namespace align
 {
@@ -16,6 +17,9 @@ struct Analysis
     double sampleRate = 44100.0;
     size_t length = 0;              // durée de la sortie en échantillons (= celle du guide)
     double hopSeconds = 0.005;
+    std::vector<Segment> guideSustains, dubSustains; // held vowels (seconds, guide / dub time); empty = none found or not analysed
+    std::vector<Segment> breaths;                    // breaths / unvoiced noise of the double (dub time), played at their own speed
+    PitchTrack guidePitch, dubPitch;                 // for pitch matching (empty when not analysed)
 };
 
 struct RenderSettings
@@ -24,6 +28,9 @@ struct RenderSettings
     double strength = 1.0;                 // utilisée si `strengthCurve` est vide
     std::vector<StrengthPoint> strengthCurve;
     double protect = 0.0;                  // protection des consonnes, 0 à 1
+    double sustain = 0.0;                  // held-vowel smoothing, 0 to 1 (see smoothSustains)
+    double pitchMatch = 0.0;               // 0..1: the double's intonation follows the guide (see pitchMatchCurve)
+    bool lockEdges = false;                // the clip starts and ends exactly where it was
 };
 
 Analysis analysePair (const float* guideMono, size_t nGuide, const float* dubMono, size_t nDub, double sampleRate,
